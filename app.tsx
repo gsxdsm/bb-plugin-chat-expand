@@ -1,6 +1,16 @@
-import { definePluginApp } from "@get-bb/plugin-sdk/app";
-import { mount } from "./controls";
+import { useEffect } from "react";
+import { definePluginApp, useSettings } from "@get-bb/plugin-sdk/app";
+import { mount, setOptions } from "./controls";
+
+function SettingsBridge() {
+  const { values, isLoading } = useSettings();
+  useEffect(() => {
+    if (!isLoading) setOptions(values?.showButton !== false, values?.gestures !== false);
+  }, [values, isLoading]);
+  return null;
+}
 
 export default definePluginApp((app) => {
   app.contentScripts.register({ id: "chat-expand", mount });
+  app.slots.experimental_appOverlay({ id: "settings", component: SettingsBridge });
 });

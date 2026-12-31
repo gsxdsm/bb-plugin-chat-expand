@@ -6,7 +6,7 @@ import { chromium, webkit } from "playwright";
 
 const script = ts.transpile(readFileSync("controls.ts", "utf8"), {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
-}).replace("export function mount", "function mount");
+}).replaceAll("export function ", "function ");
 
 for (const engine of [chromium, webkit]) {
   test(engine.name() + " keeps controls usable across footer updates", async () => {
@@ -61,6 +61,77 @@ for (const engine of [chromium, webkit]) {
       await page.evaluate(() => window.dispose());
       assert.ok(await page.getByText("replacement").isVisible());
       assert.equal(await page.locator("[data-chat-expand]").count(), 0);
+    } finally { await browser.close(); }
+  });
+}
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + " independent settings, swipe direction and bottom boundary", async () => {
+    const browser = await engine.launch();
+    try {
+      const page = await browser.newPage({ hasTouch: true });
+      await page.setContent(`<div data-thread-window>
+        <div data-page-scroll-viewport style="height:300px;overflow:auto">
+          <main style="height:1000px"><div style="overflow:auto;height:40px"><p style="height:100px"></p></div></main>
+          <footer data-scroll-footer><textarea>draft</textarea></footer>
+        </div></div>`);
+      await page.addScriptTag({content: script + "\nwindow.dispose = mount()"});
+      await page.evaluate(() => {
+        const area = document.querySelector("[data-page-scroll-viewport]");
+        window.bottom = () => area.scrollTop = area.scrollHeight;
+        window.swipe = (dy, selector = "main", dx = 0) => {
+          const el = document.querySelector(selector);
+          for (const type of ["touchstart", "touchmove"]) {
+            const event = new Event(type, { bubbles: true });
+            Object.defineProperty(event, "touches", {value:[{
+              clientY: type === "touchstart" ? 100 : 100 + dy,
+              clientX: type === "touchstart" ? 100 : 100 + dx,
+            }]});
+            el.dispatchEvent(event);
+          }
+        };
+        window.wheel = deltaY => area.dispatchEvent(new WheelEvent("wheel", {deltaY}));
+        bottom();
+        setOptions(false, true);
+        swipe(80, "p");
+        swipe(5);
+        swipe(45, "main", 90);
+      });
+      const draft = page.locator("textarea");
+      const button = page.locator("[data-chat-expand]");
+      assert.ok(await button.isHidden());
+      assert.ok(await draft.isVisible());
+      await page.evaluate(() => swipe(50));
+      assert.ok(await draft.isHidden());
+      await page.evaluate(() => {
+        document.querySelector("[data-page-scroll-viewport]").scrollTop = 200;
+        swipe(-50);
+        bottom();
+      });
+      assert.ok(await draft.isHidden());
+      await page.evaluate(() => swipe(-50));
+      assert.ok(await draft.isVisible());
+      await page.evaluate(() => { bottom(); wheel(-50); });
+      assert.ok(await draft.isHidden());
+      await page.evaluate(() => {
+        document.querySelector("[data-page-scroll-viewport]").scrollTop = 200;
+        wheel(50);
+        bottom();
+        wheel(50);
+      });
+      assert.ok(await draft.isHidden());
+      await page.waitForTimeout(220);
+      await page.evaluate(() => wheel(50));
+      assert.ok(await draft.isVisible());
+      await page.evaluate(() => { bottom(); swipe(50); setOptions(false, false); });
+      assert.ok(await draft.isVisible());
+      await page.evaluate(() => { setOptions(true, false); bottom(); swipe(50); wheel(-80); });
+      assert.ok(await button.isVisible());
+      assert.ok(await draft.isVisible());
+      await button.evaluate(el => el.click());
+      assert.ok(await draft.isHidden());
+      await page.evaluate(() => { setOptions(true, true); window.dispose(); bottom(); swipe(50); });
+      assert.ok(await draft.isVisible());
     } finally { await browser.close(); }
   });
 }

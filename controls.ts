@@ -30,6 +30,83 @@ ${buttonSelector}:focus-visible { outline: 2px solid var(--ring); outline-offset
 ${buttonSelector} ~ ${latest}.invisible { display: none !important }
 `;
 
+let showButton = true;
+let gestures = true;
+let refresh: (() => void) | undefined;
+
+export function setOptions(buttonEnabled: boolean, gesturesEnabled: boolean) {
+  showButton = buttonEnabled;
+  gestures = gesturesEnabled;
+  refresh?.();
+}
+
+function listenForGestures(footer: HTMLElement, update: (open: boolean) => void) {
+  const pane = footer.closest<HTMLElement>("[data-thread-window]");
+  const area = footer.closest<HTMLElement>("[data-page-scroll-viewport]") ?? pane;
+  if (!area || !pane) return;
+
+  // Embedded document chats can scroll in an ancestor outside the pane.
+  let viewport: Element = area;
+  if (!area.hasAttribute("data-page-scroll-viewport")) {
+    while (viewport.parentElement && !/auto|scroll/.test(getComputedStyle(viewport).overflowY)) {
+      viewport = viewport.parentElement;
+    }
+  }
+
+  function start(target: EventTarget | null) {
+    if (!(target instanceof Element) || target.closest("[data-thread-window]") !== pane ||
+        target.closest("textarea, input, [contenteditable=true]") || footer.contains(target)) return;
+    for (let el: Element | null = target; el && el !== area; el = el.parentElement) {
+      if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
+    }
+    const bottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2;
+    const history = viewport.scrollTop > 0;
+    return (dy: number) => {
+      const open = footer.hasAttribute("data-chat-expanded");
+      if (dy < 0 && history && !open) update(true);
+      if (dy > 0 && bottom && open) update(false);
+    };
+  }
+
+  const controller = new AbortController();
+  const options = { passive: true, signal: controller.signal };
+  let swipe: ReturnType<typeof start>;
+  let x = 0, y = 0;
+  area.addEventListener("touchstart", event => {
+    swipe = event.touches.length === 1 ? start(event.target) : undefined;
+    if (!swipe) return;
+    x = event.touches[0].clientX;
+    y = event.touches[0].clientY;
+  }, options);
+  area.addEventListener("touchmove", event => {
+    if (event.touches.length !== 1) swipe = undefined;
+    if (!swipe) return;
+    const dx = x - event.touches[0].clientX;
+    const dy = y - event.touches[0].clientY;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+    if (Math.abs(dy) > Math.abs(dx)) swipe(dy);
+    swipe = undefined;
+  }, options);
+
+  // Momentum events from a scroll that reached the bottom are not a new gesture.
+  let wheel: ReturnType<typeof start>;
+  let last = -Infinity, distance = 0;
+  area.addEventListener("wheel", event => {
+    if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    if (event.timeStamp - last > 180 || distance * event.deltaY < 0) {
+      wheel = start(event.target);
+      distance = 0;
+    }
+    last = event.timeStamp;
+    distance += event.deltaY * (event.deltaMode === 0 ? 1 : 24);
+    if (wheel && Math.abs(distance) >= 24) {
+      wheel(distance);
+      wheel = undefined;
+    }
+  }, options);
+  return () => controller.abort();
+}
+
 function createControl(footer: HTMLElement) {
   const button = document.createElement("button");
   button.type = "button";
@@ -42,12 +119,21 @@ function createControl(footer: HTMLElement) {
       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
       aria-hidden="true"><path d="${open ? "M21 9h-6V3m0 6 6-6M3 15h6v6m0-6-6 6" : "M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7"}"/></svg>`;
   };
+  let stop: (() => void) | undefined;
   update(false);
   button.onclick = () => update(!footer.hasAttribute("data-chat-expanded"));
   const fallback = document.createElement("div");
   fallback.dataset.chatExpandRow = "";
   return {
     place() {
+      if (gestures) stop ??= listenForGestures(footer, update);
+      else if (stop) {
+        stop();
+        stop = undefined;
+      }
+      if (!showButton && !gestures && footer.hasAttribute("data-chat-expanded")) update(false);
+      // Keep the row anchor so the scroll arrows remain usable in gesture-only mode.
+      button.style.display = showButton ? "" : "none";
       const arrows = footer.querySelector(latest)?.parentElement;
       if (!arrows && fallback.parentNode !== footer) footer.prepend(fallback);
       const target = arrows ?? fallback;
@@ -56,6 +142,7 @@ function createControl(footer: HTMLElement) {
       if (arrows) fallback.remove();
     },
     remove() {
+      stop?.();
       footer.removeAttribute("data-chat-expanded");
       button.remove();
       fallback.remove();
@@ -88,9 +175,11 @@ export function mount() {
       scan();
     });
   });
+  refresh = scan;
   observer.observe(document.body, { childList: true, subtree: true });
   scan();
   return () => {
+    refresh = undefined;
     observer.disconnect();
     cancelAnimationFrame(frame);
     for (const control of controls.values()) control.remove();

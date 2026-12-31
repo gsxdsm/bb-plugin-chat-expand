@@ -8,4 +8,13 @@ the same place to reply or see pending requests. The buttons also work with
 Tab and Enter. Each pane starts in normal mode when its footer mounts.
 
 Drafts stay mounted. All footer content, including approvals, is hidden while
-expanded. The toggle is local to the open view and has no server settings.
+expanded.
+
+Swipe down toward earlier messages to expand. Once at the bottom, swipe up
+again to restore. Wheel and trackpad scrolling follow the same rule.
+
+In Plugins → Chat Expand, **Show expand button** and **Enable scroll gestures**
+are independent and default to on. Turning both off restores the composer.
+Use `bb plugin config chat-expand set showButton false` or
+`bb plugin config chat-expand set gestures false` to disable either.
+Set the value to `true` to enable it.
