@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "type": "module",
   "keywords": [
-    "bb-plugin"
+    "bb-plugin",
+    "composer",
+    "scrolling",
+    "gestures",
+    "reading"
   ],
   "engines": {
     "bb": ">=0.52",
@@ -27,5 +31,12 @@
   "scripts": {
     "test": "node --test test.mjs",
     "typecheck": "tsc"
+  },
+  "bbMarketplace": {
+    "category": "thread-content",
+    "screenshots": [
+      "./screenshots/expanded.png",
+      "./screenshots/settings.png"
+    ]
   }
 }
