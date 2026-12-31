@@ -65,19 +65,58 @@ for (const engine of [chromium, webkit]) {
   });
 }
 
+async function openScrollableChat(browser) {
+  const page = await browser.newPage({ hasTouch: true });
+  await page.setContent(`<div data-thread-window>
+    <div data-page-scroll-viewport style="height:300px;overflow:auto">
+      <section style="display:flex;flex-direction:column;min-height:100%">
+      <main style="height:1000px"><div style="overflow:auto;height:40px"><p style="height:100px"></p></div></main>
+      <footer data-scroll-footer style="position:sticky;bottom:0"><textarea style="height:120px">draft</textarea></footer>
+      </section>
+    </div></div>`);
+  await page.addScriptTag({content: script + "\nwindow.dispose = mount()"});
+  const area = page.locator("[data-page-scroll-viewport]");
+  const settle = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await area.evaluate(el => el.scrollTop = el.scrollHeight);
+  await settle();
+  return { page, area, settle };
+}
+
 for (const engine of [chromium, webkit]) {
+  test(engine.name() + " slow scroll expands and restores without jumps in 4-pixel steps", async () => {
+    const browser = await engine.launch();
+    try {
+      const { page, area, settle } = await openScrollableChat(browser);
+      const draft = page.locator("textarea");
+      const footer = page.locator("footer");
+      const startTop = await area.evaluate(el => el.scrollTop);
+      const viewport = await area.boundingBox();
+      assert.ok(await draft.isVisible());
+
+      // Move 32px into history and back. Reversing direction must not
+      // restore the composer until the very last step.
+      for (const delta of [-4, 4]) {
+        for (let step = 1; step <= 8; step++) {
+          const offset = delta < 0 ? step * 4 : 32 - step * 4;
+          await area.evaluate((el, dy) => el.scrollTop += dy, delta);
+          await settle();
+          const expanded = delta < 0 ? offset >= 24 : offset > 0;
+          const label = `${delta < 0 ? "out" : "back"} at ${offset}px from bottom`;
+          assert.equal(await area.evaluate(el => el.scrollTop), startTop - offset, label);
+          assert.equal(await draft.isHidden(), expanded, label);
+          const box = await footer.boundingBox();
+          assert.equal(box.y + box.height, viewport.y + viewport.height, label);
+          if (expanded) assert.ok(box.height < 60, label);
+        }
+      }
+    } finally { await browser.close(); }
+  });
+
   test(engine.name() + " independent settings, swipe direction and bottom boundary", async () => {
     const browser = await engine.launch();
     try {
-      const page = await browser.newPage({ hasTouch: true });
-      await page.setContent(`<div data-thread-window>
-        <div data-page-scroll-viewport style="height:300px;overflow:auto">
-          <section style="display:flex;flex-direction:column;min-height:100%">
-          <main style="height:1000px"><div style="overflow:auto;height:40px"><p style="height:100px"></p></div></main>
-          <footer data-scroll-footer style="position:sticky;bottom:0"><textarea style="height:120px">draft</textarea></footer>
-          </section>
-        </div></div>`);
-      await page.addScriptTag({content: script + "\nwindow.dispose = mount()"});
+      const { page, area, settle } = await openScrollableChat(browser);
       await page.evaluate(() => {
         const area = document.querySelector("[data-page-scroll-viewport]");
         window.bottom = () => area.scrollTop = area.scrollHeight;
@@ -103,26 +142,6 @@ for (const engine of [chromium, webkit]) {
       const button = page.locator("[data-chat-expand]");
       assert.ok(await button.isHidden());
       assert.ok(await draft.isVisible());
-      const area = page.locator("[data-page-scroll-viewport]");
-      const settle = () => page.evaluate(() => new Promise(resolve =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-      await settle();
-      // A slow drag must move the transcript only as far as the finger moves.
-      const startTop = await area.evaluate(el => el.scrollTop);
-      for (const offset of [4, 8, 12, 16, 20, 24, 28, 32, 28, 24, 20, 16, 12, 8, 4, 0]) {
-        await area.evaluate((el, top) => el.scrollTop = top, startTop - offset);
-        await settle();
-        assert.equal(await area.evaluate(el => el.scrollTop), startTop - offset,
-          "toggling a tall footer must not move the transcript");
-        if (offset >= 24) {
-          assert.ok(await draft.isHidden());
-          const box = await page.locator("footer").boundingBox();
-          const viewport = await area.boundingBox();
-          assert.equal(box.y + box.height, viewport.y + viewport.height);
-          assert.ok(box.height < 60);
-        }
-        if (offset === 0) assert.ok(await draft.isVisible());
-      }
       // A swipe inside a scrollable output block can continue into the chat.
       await page.evaluate(() => swipe(60, "p"));
       await settle();
