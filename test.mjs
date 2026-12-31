@@ -105,6 +105,19 @@ for (const engine of [chromium, webkit]) {
       const settle = () => page.evaluate(() => new Promise(resolve =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       await settle();
+      // A swipe inside a scrollable output block can continue into the chat.
+      await page.evaluate(() => swipe(60, "p"));
+      await settle();
+      assert.ok(await draft.isVisible(), "nested scrolling alone leaves the composer visible");
+      await area.evaluate(el => el.scrollTop -= 48);
+      await settle();
+      assert.ok(await draft.isHidden(), "expand when the chat itself starts scrolling");
+      await area.evaluate(el => el.scrollTop = 200);
+      await settle();
+      await page.evaluate(() => bottom());
+      await settle();
+      assert.ok(await draft.isVisible());
+
       for (const input of ["swipe", "wheel"]) {
         // Start slowly. Hiding the tall footer alone clamps us back to the end.
         await area.evaluate(el => el.scrollTop -= 8);
@@ -137,6 +150,20 @@ for (const engine of [chromium, webkit]) {
       assert.ok(await draft.isVisible());
       await button.evaluate(el => el.click());
       assert.ok(await draft.isHidden());
+      await button.evaluate(el => el.click());
+      await area.evaluate(el => el.scrollTop = 200);
+      await settle();
+      assert.ok(await draft.isVisible(), "disabled gestures ignore scrolling");
+      await page.evaluate(() => {
+        document.querySelector("main").style.height = "100px";
+        setOptions(false, true);
+      });
+      await settle();
+      await page.evaluate(() => swipe(50));
+      await settle();
+      assert.ok(await draft.isHidden(), "short chat expands even when scrollTop is zero");
+      await page.evaluate(() => swipe(-50));
+      assert.ok(await draft.isVisible());
       await page.evaluate(() => { setOptions(true, true); window.dispose(); bottom(); swipe(50); });
       assert.ok(await draft.isVisible());
     } finally { await browser.close(); }

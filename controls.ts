@@ -53,7 +53,8 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
     }
   }
 
-  const atBottom = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2;
+  const remaining = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+  const atBottom = () => remaining() <= 2;
   function restore() {
     update(false);
     // The restored footer increases the scroll range. Keep the latest message visible.
@@ -67,10 +68,9 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
       if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
     }
     const bottom = atBottom();
-    const history = viewport.scrollTop > 0;
     return (dy: number) => {
       const open = footer.hasAttribute("data-chat-expanded");
-      if (dy < 0 && history && !open) update(true);
+      if (dy < 0 && !open) update(true);
       if (dy > 0 && bottom && open && atBottom()) restore();
     };
   }
@@ -80,10 +80,28 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
   // Only restore on arrival. Expanding at the bottom also shrinks the
   // scroll range and can generate a scroll event without visiting history.
   let wasAtBottom = atBottom();
+  // A nested output block can hand scrolling to the chat mid-gesture.
+  // Track both edges so a layout change alone doesn't count as scrolling.
+  let originTop = viewport.scrollTop;
+  let originRemaining = remaining();
+  function syncPosition() {
+    wasAtBottom = atBottom();
+    originTop = viewport.scrollTop;
+    originRemaining = remaining();
+  }
   const scrollTarget = viewport === document.scrollingElement ? document : viewport;
   scrollTarget.addEventListener("scroll", () => {
     const bottom = atBottom();
-    if (bottom && !wasAtBottom && footer.hasAttribute("data-chat-expanded")) restore();
+    if (!footer.hasAttribute("data-chat-expanded")) {
+      if (bottom || viewport.scrollTop >= originTop || remaining() <= originRemaining) {
+        syncPosition();
+      } else if (viewport === area && originTop - viewport.scrollTop >= 24 && remaining() - originRemaining >= 24) {
+        update(true);
+        return;
+      }
+    } else if (bottom && !wasAtBottom) {
+      restore();
+    }
     wasAtBottom = bottom;
   }, options);
 
@@ -123,9 +141,7 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
   }, options);
   return {
     stop: () => controller.abort(),
-    syncPosition() {
-      wasAtBottom = atBottom();
-    },
+    syncPosition,
   };
 }
 
