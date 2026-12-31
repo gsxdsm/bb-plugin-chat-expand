@@ -10,10 +10,12 @@ Tab and Enter. Each pane starts in normal mode when its footer mounts.
 Drafts stay mounted. All footer content, including approvals, is hidden while
 expanded.
 
-Swipe down toward earlier messages to expand. The composer returns automatically when you reach the bottom. Wheel and trackpad scrolling follow the same rule.
+Swipe down toward earlier messages to expand. Swipe up toward newer messages to bring the composer back immediately. Wheel and trackpad scrolling follow the same rule.
 
 In Plugins → Chat Expand, **Show expand button** and **Enable scroll gestures**
 are independent and default to on. Turning both off restores the composer.
 Use `bb plugin config chat-expand set showButton false` or
 `bb plugin config chat-expand set gestures false` to disable either.
 Set the value to `true` to enable it.
+
+Turn off **Show composer on scroll up** to wait until you reach the bottom. This option defaults to on and only applies when gestures are enabled.

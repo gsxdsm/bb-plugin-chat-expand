@@ -5,7 +5,12 @@ import { mount, setOptions } from "./controls";
 function SettingsBridge() {
   const { values, isLoading } = useSettings();
   useEffect(() => {
-    if (!isLoading) setOptions(values?.showButton !== false, values?.gestures !== false);
+    if (isLoading) return;
+    setOptions(
+      values?.showButton !== false,
+      values?.gestures !== false,
+      values?.restoreOnScrollUp !== false,
+    );
   }, [values, isLoading]);
   return null;
 }

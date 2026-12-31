@@ -37,11 +37,13 @@ ${buttonSelector} ~ ${latest}.invisible { display: none !important }
 
 let showButton = true;
 let gestures = true;
+let restoreOnScrollUp = true;
 let refresh: (() => void) | undefined;
 
-export function setOptions(buttonEnabled: boolean, gesturesEnabled: boolean) {
+export function setOptions(buttonEnabled: boolean, gesturesEnabled: boolean, restoreEarly = true) {
   showButton = buttonEnabled;
   gestures = gesturesEnabled;
+  restoreOnScrollUp = restoreEarly;
   refresh?.();
 }
 
@@ -68,7 +70,7 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
     }
     update(true);
   }
-  function restore() {
+  function restoreAtBottom() {
     update(false);
     // The draft or plugin cards may have grown while hidden.
     if (!atBottom()) viewport.scrollTop = viewport.scrollHeight;
@@ -84,14 +86,26 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
     return (dy: number) => {
       const open = footer.hasAttribute("data-chat-expanded");
       if (dy < 0 && !open) expand();
-      if (dy > 0 && bottom && open && atBottom()) restore();
+      if (dy > 0 && open) {
+        if (bottom && atBottom()) restoreAtBottom();
+        else if (restoreOnScrollUp) update(false);
+      }
     };
   }
 
   const controller = new AbortController();
   const options = { passive: true, signal: controller.signal };
-  // Only restore on arrival. Expanding at the bottom also shrinks the
-  // scroll range and can generate a scroll event without visiting history.
+  // bb restores saved positions during thread load. Only use scroll events
+  // as a fallback for recent input, including momentum from nested blocks.
+  let inputUntil = 0;
+  const markInput = () => { inputUntil = performance.now() + 400; };
+  area.addEventListener("keydown", event => {
+    if (["PageUp", "ArrowUp", "Home"].includes(event.key)) markInput();
+  }, options);
+  area.addEventListener("pointermove", event => {
+    if (event.pointerType === "mouse" && event.buttons === 1) markInput();
+  }, options);
+  // Ignore scroll events caused by the footer changing height.
   let wasAtBottom = atBottom();
   // A nested output block can hand scrolling to the chat mid-gesture.
   // Track both edges so a layout change alone doesn't count as scrolling.
@@ -106,14 +120,20 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
   scrollTarget.addEventListener("scroll", () => {
     const bottom = atBottom();
     if (!footer.hasAttribute("data-chat-expanded")) {
-      if (bottom || viewport.scrollTop >= originTop || remaining() <= originRemaining) {
+      if (performance.now() >= inputUntil || bottom || viewport.scrollTop >= originTop || remaining() <= originRemaining) {
         syncPosition();
       } else if (viewport === area && originTop - viewport.scrollTop >= 24 && remaining() - originRemaining >= 24) {
         expand();
         return;
       }
     } else if (bottom && !wasAtBottom) {
-      restore();
+      restoreAtBottom();
+    } else if (restoreOnScrollUp && viewport === area &&
+               viewport.scrollTop > Math.max(0, originTop) && remaining() < originRemaining) {
+      // Preserve the reading position when reversing mid-drag.
+      update(false);
+    } else {
+      syncPosition();
     }
     wasAtBottom = bottom;
   }, options);
@@ -127,11 +147,13 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
     y = event.touches[0].clientY;
   }, options);
   area.addEventListener("touchmove", event => {
+    if (event.touches.length === 1) markInput();
     if (event.touches.length !== 1) swipe = undefined;
     if (!swipe) return;
     const dx = x - event.touches[0].clientX;
     const dy = y - event.touches[0].clientY;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
+    const threshold = restoreOnScrollUp && dy > 0 ? 4 : 24;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < threshold) return;
     if (Math.abs(dy) > Math.abs(dx)) swipe(dy);
     swipe = undefined;
   }, options);
@@ -141,13 +163,14 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
   let last = -Infinity, distance = 0;
   area.addEventListener("wheel", event => {
     if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    markInput();
     if (event.timeStamp - last > 180 || distance * event.deltaY < 0) {
       wheel = start(event.target);
       distance = 0;
     }
     last = event.timeStamp;
     distance += event.deltaY * (event.deltaMode === 0 ? 1 : 24);
-    if (wheel && Math.abs(distance) >= 24) {
+    if (wheel && (Math.abs(distance) >= 24 || (restoreOnScrollUp && distance > 0))) {
       wheel(distance);
       wheel = undefined;
     }

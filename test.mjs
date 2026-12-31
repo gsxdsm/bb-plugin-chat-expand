@@ -95,34 +95,52 @@ async function openScrollableChat(browser) {
 }
 
 for (const engine of [chromium, webkit]) {
-  test(engine.name() + " slow scroll expands and restores without jumps in 4-pixel steps", async () => {
+  test(engine.name() + " loading a saved thread position keeps the composer visible", async () => {
     const browser = await engine.launch();
     try {
       const { page, area, settle } = await openScrollableChat(browser);
-      const draft = page.locator("textarea");
-      const footer = page.locator("footer");
-      const startTop = await area.evaluate(el => el.scrollTop);
-      const viewport = await area.boundingBox();
-      assert.ok(await draft.isVisible());
-
-      // Move 32px into history and back. Reversing direction must not
-      // restore the composer until the very last step.
-      for (const delta of [-4, 4]) {
-        for (let step = 1; step <= 8; step++) {
-          const offset = delta < 0 ? step * 4 : 32 - step * 4;
-          await area.evaluate((el, dy) => el.scrollTop += dy, delta);
-          await settle();
-          const expanded = delta < 0 ? offset >= 24 : offset > 0;
-          const label = `${delta < 0 ? "out" : "back"} at ${offset}px from bottom`;
-          assert.equal(await area.evaluate(el => el.scrollTop), startTop - offset, label);
-          assert.equal(await draft.isHidden(), expanded, label);
-          const box = await footer.boundingBox();
-          assert.equal(box.y + box.height, viewport.y + viewport.height, label);
-          if (expanded) assert.ok(box.height < 60, label);
-        }
+      for (const top of [650, 450, 205]) {
+        await area.evaluate((el, y) => el.scrollTop = y, top);
+        await settle();
+        assert.ok(await page.locator("textarea").isVisible());
       }
+      await area.evaluate(el => el.dispatchEvent(new WheelEvent("wheel", {deltaY: -30})));
+      assert.ok(await page.locator("textarea").isHidden());
     } finally { await browser.close(); }
   });
+
+  for (const early of [true, false]) {
+    test(engine.name() + " slow scroll in 4-pixel steps, restore " + (early ? "on reversal" : "at bottom"), async () => {
+      const browser = await engine.launch();
+      try {
+        const { page, area, settle } = await openScrollableChat(browser);
+        const draft = page.locator("textarea");
+        const footer = page.locator("footer");
+        const startTop = await area.evaluate(el => el.scrollTop);
+        const viewport = await area.boundingBox();
+        assert.ok(await draft.isVisible());
+
+        if (!early) await page.evaluate(() => setOptions(true, true, false));
+        for (const delta of [-4, 4]) {
+          for (let step = 1; step <= 8; step++) {
+            const offset = delta < 0 ? step * 4 : 32 - step * 4;
+            await area.evaluate((el, dy) => {
+              el.dispatchEvent(new WheelEvent("wheel", {deltaY: dy}));
+              el.scrollTop += dy;
+            }, delta);
+            await settle();
+            const expanded = delta < 0 ? offset >= 24 : !early && offset > 0;
+            const label = `${delta < 0 ? "out" : "back"} at ${offset}px from bottom`;
+            assert.equal(await area.evaluate(el => el.scrollTop), startTop - offset, label);
+            assert.equal(await draft.isHidden(), expanded, label);
+            const box = await footer.boundingBox();
+            assert.equal(box.y + box.height, viewport.y + viewport.height, label);
+            if (expanded) assert.ok(box.height < 60, label);
+          }
+        }
+      } finally { await browser.close(); }
+    });
+  }
 
   test(engine.name() + " independent settings, swipe direction and bottom boundary", async () => {
     const browser = await engine.launch();
@@ -166,6 +184,18 @@ for (const engine of [chromium, webkit]) {
       await settle();
       assert.ok(await draft.isVisible());
 
+      for (const input of ["swipe", "wheel"]) {
+        await page.evaluate(() => swipe(50));
+        await area.evaluate(el => el.scrollTop = 200);
+        await settle();
+        assert.ok(await draft.isHidden());
+        await page.evaluate(input => input === "swipe" ? swipe(-4) : wheel(1), input);
+        assert.ok(await draft.isVisible());
+        assert.equal(await area.evaluate(el => el.scrollTop), 200);
+        await page.evaluate(() => bottom());
+        await settle();
+      }
+      await page.evaluate(() => setOptions(false, true, false));
       for (const input of ["swipe", "wheel"]) {
         // Start slowly, still within the height of the tall footer.
         await area.evaluate(el => el.scrollTop -= 8);
