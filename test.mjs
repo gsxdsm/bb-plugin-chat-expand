@@ -72,8 +72,10 @@ for (const engine of [chromium, webkit]) {
       const page = await browser.newPage({ hasTouch: true });
       await page.setContent(`<div data-thread-window>
         <div data-page-scroll-viewport style="height:300px;overflow:auto">
+          <section style="display:flex;flex-direction:column;min-height:100%">
           <main style="height:1000px"><div style="overflow:auto;height:40px"><p style="height:100px"></p></div></main>
-          <footer data-scroll-footer><textarea style="height:120px">draft</textarea></footer>
+          <footer data-scroll-footer style="position:sticky;bottom:0"><textarea style="height:120px">draft</textarea></footer>
+          </section>
         </div></div>`);
       await page.addScriptTag({content: script + "\nwindow.dispose = mount()"});
       await page.evaluate(() => {
@@ -105,6 +107,22 @@ for (const engine of [chromium, webkit]) {
       const settle = () => page.evaluate(() => new Promise(resolve =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       await settle();
+      // A slow drag must move the transcript only as far as the finger moves.
+      const startTop = await area.evaluate(el => el.scrollTop);
+      for (const offset of [4, 8, 12, 16, 20, 24, 28, 32, 28, 24, 20, 16, 12, 8, 4, 0]) {
+        await area.evaluate((el, top) => el.scrollTop = top, startTop - offset);
+        await settle();
+        assert.equal(await area.evaluate(el => el.scrollTop), startTop - offset,
+          "toggling a tall footer must not move the transcript");
+        if (offset >= 24) {
+          assert.ok(await draft.isHidden());
+          const box = await page.locator("footer").boundingBox();
+          const viewport = await area.boundingBox();
+          assert.equal(box.y + box.height, viewport.y + viewport.height);
+          assert.ok(box.height < 60);
+        }
+        if (offset === 0) assert.ok(await draft.isVisible());
+      }
       // A swipe inside a scrollable output block can continue into the chat.
       await page.evaluate(() => swipe(60, "p"));
       await settle();
@@ -119,7 +137,7 @@ for (const engine of [chromium, webkit]) {
       assert.ok(await draft.isVisible());
 
       for (const input of ["swipe", "wheel"]) {
-        // Start slowly. Hiding the tall footer alone clamps us back to the end.
+        // Start slowly, still within the height of the tall footer.
         await area.evaluate(el => el.scrollTop -= 8);
         await settle();
         await page.evaluate(input => input === "swipe" ? swipe(50) : wheel(-50), input);

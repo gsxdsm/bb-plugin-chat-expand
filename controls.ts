@@ -11,7 +11,11 @@ ${expanded} :has(${buttonSelector}):not(${row}) { display: contents !important }
 ${expanded} > :not(:has(${buttonSelector})),
 ${expanded} :has(${buttonSelector}):not(${row}) > :not(:has(${buttonSelector})) { display: none !important }
 [data-chat-expand-row] { display: flex; height: 0; justify-content: center; align-items: center }
-${expanded} { padding-bottom: calc(44px + env(safe-area-inset-bottom, 0px)) !important }
+${expanded} {
+  --chat-expand-controls: calc(44px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--chat-expand-controls) !important;
+  margin-top: max(0px, calc(var(--chat-expand-height, 0px) - var(--chat-expand-controls))) !important;
+}
 ${expanded} ${row} { position: relative; top: 22px }
 ${buttonSelector} {
   display: grid; place-items: center; flex: none; cursor: pointer;
@@ -55,10 +59,18 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
 
   const remaining = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
   const atBottom = () => remaining() <= 2;
+  function expand() {
+    // Keep the same scroll range during a drag. The margin scrolls with the
+    // transcript while only the compact controls remain sticky.
+    if (viewport.scrollHeight > viewport.clientHeight) {
+      footer.style.setProperty("--chat-expand-height", footer.getBoundingClientRect().height + "px");
+    }
+    update(true);
+  }
   function restore() {
     update(false);
-    // The restored footer increases the scroll range. Keep the latest message visible.
-    viewport.scrollTop = viewport.scrollHeight;
+    // The draft or plugin cards may have grown while hidden.
+    if (!atBottom()) viewport.scrollTop = viewport.scrollHeight;
   }
 
   function start(target: EventTarget | null) {
@@ -70,7 +82,7 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
     const bottom = atBottom();
     return (dy: number) => {
       const open = footer.hasAttribute("data-chat-expanded");
-      if (dy < 0 && !open) update(true);
+      if (dy < 0 && !open) expand();
       if (dy > 0 && bottom && open && atBottom()) restore();
     };
   }
@@ -96,7 +108,7 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
       if (bottom || viewport.scrollTop >= originTop || remaining() <= originRemaining) {
         syncPosition();
       } else if (viewport === area && originTop - viewport.scrollTop >= 24 && remaining() - originRemaining >= 24) {
-        update(true);
+        expand();
         return;
       }
     } else if (bottom && !wasAtBottom) {
@@ -151,6 +163,7 @@ function createControl(footer: HTMLElement) {
   button.dataset.chatExpand = "";
   let listeners: ReturnType<typeof listenForGestures>;
   const update = (open: boolean) => {
+    if (!open) footer.style.removeProperty("--chat-expand-height");
     footer.toggleAttribute("data-chat-expanded", open);
     listeners?.syncPosition();
     button.title = open ? "Restore composer" : "Expand chat";
@@ -182,6 +195,7 @@ function createControl(footer: HTMLElement) {
     },
     remove() {
       listeners?.stop();
+      footer.style.removeProperty("--chat-expand-height");
       footer.removeAttribute("data-chat-expanded");
       button.remove();
       fallback.remove();
