@@ -11,8 +11,9 @@ ${expanded} :has(${buttonSelector}):not(${row}) { display: contents !important }
 ${expanded} > :not(:has(${buttonSelector})),
 ${expanded} :has(${buttonSelector}):not(${row}) > :not(:has(${buttonSelector})) { display: none !important }
 [data-chat-expand-row] { display: flex; height: 0; justify-content: center; align-items: center }
+/* bb's app shell already pads the chat viewport above the home indicator. */
 ${expanded} {
-  --chat-expand-controls: calc(44px + env(safe-area-inset-bottom, 0px));
+  --chat-expand-controls: 40px;
   padding-bottom: var(--chat-expand-controls) !important;
   margin-top: max(0px, calc(var(--chat-expand-height, 0px) - var(--chat-expand-controls))) !important;
 }

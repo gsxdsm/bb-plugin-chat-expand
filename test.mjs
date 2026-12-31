@@ -16,6 +16,7 @@ for (const engine of [chromium, webkit]) {
       page.setDefaultTimeout(2500);
       await page.setContent(`<style>
         [data-thread-window]{height:300px;overflow:auto}
+        body{margin:0;padding-bottom:34px}
         main{height:600px}
         footer{position:sticky;bottom:0}
         section{padding:16px}
@@ -31,7 +32,9 @@ for (const engine of [chromium, webkit]) {
       </footer></div>
       <div data-thread-window data-surface-tone><main></main>
         <footer class="sticky"><aside>replacement</aside></footer></div>`);
-      await page.addScriptTag({content: script + "\nwindow.dispose = mount()"});
+      // Simulate a phone where bb already reserved the 34px safe area.
+      const phoneScript = script.replaceAll("env(safe-area-inset-bottom, 0px)", "34px");
+      await page.addScriptTag({content: phoneScript + "\nwindow.dispose = mount()"});
       const expand = page.getByRole("button", {name:"Expand chat"});
       const restore = page.getByRole("button", {name:"Restore composer"});
       const footer = page.locator("footer").first();
@@ -39,6 +42,14 @@ for (const engine of [chromium, webkit]) {
       const before = await height();
       await expand.first().click();
       assert.ok(await height() < before);
+      await footer.locator(".invisible").evaluate(el => el.classList.remove("invisible"));
+      const bounds = await footer.boundingBox();
+      const centers = await footer.locator("nav button").evaluateAll(buttons =>
+        buttons.map(button => {
+          const rect = button.getBoundingClientRect();
+          return rect.y + rect.height / 2;
+        }));
+      assert.deepEqual(centers, Array(3).fill(bounds.y + bounds.height - 18));
       assert.ok(await page.locator("textarea").isHidden());
       assert.ok(await page.getByText("replacement").isVisible());
       await page.getByText("up").click();
