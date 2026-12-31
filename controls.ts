@@ -23,6 +23,8 @@ ${buttonSelector}:has(~ [data-prompt-jump-button]), [data-chat-expand-row] > ${b
   width: 24px; height: 24px; margin-top: -42px;
 }
 ${expanded} ${row} > button { margin-top: 0 !important }
+/* Prompt Jump floats at bottom center when bb omits the arrow row. */
+[data-chat-expand-row] > ${buttonSelector} { translate: -36px 0 }
 ${buttonSelector}:hover { background: var(--accent) }
 ${buttonSelector}:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
 ${buttonSelector} ~ ${latest}.invisible { display: none !important }

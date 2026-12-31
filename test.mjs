@@ -44,9 +44,14 @@ for (const engine of [chromium, webkit]) {
       await page.getByText("up").click();
       await footer.evaluate(el => {
         el.querySelector("nav").remove();
+        el.parentElement.style.position = "relative";
+        el.parentElement.insertAdjacentHTML("beforeend",
+          '<button data-prompt-jump-button style="position:absolute;bottom:16px;left:50%;translate:-50% 0;width:32px;height:32px;z-index:20" onclick="this.textContent=123">up</button>');
         el.insertAdjacentHTML("beforeend", "<aside>new card</aside>");
       });
       await restore.waitFor();
+      await page.getByText("up").click();
+      assert.ok(await page.getByText("123").isVisible());
       assert.ok(await page.getByText("new card").isHidden());
       await restore.click();
       assert.equal(await page.locator("textarea").inputValue(), "draft");
