@@ -53,23 +53,40 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
     }
   }
 
+  const atBottom = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2;
+  function restore() {
+    update(false);
+    // The restored footer increases the scroll range. Keep the latest message visible.
+    viewport.scrollTop = viewport.scrollHeight;
+  }
+
   function start(target: EventTarget | null) {
     if (!(target instanceof Element) || target.closest("[data-thread-window]") !== pane ||
         target.closest("textarea, input, [contenteditable=true]") || footer.contains(target)) return;
     for (let el: Element | null = target; el && el !== area; el = el.parentElement) {
       if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
     }
-    const bottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2;
+    const bottom = atBottom();
     const history = viewport.scrollTop > 0;
     return (dy: number) => {
       const open = footer.hasAttribute("data-chat-expanded");
       if (dy < 0 && history && !open) update(true);
-      if (dy > 0 && bottom && open) update(false);
+      if (dy > 0 && bottom && open && atBottom()) restore();
     };
   }
 
   const controller = new AbortController();
   const options = { passive: true, signal: controller.signal };
+  // Only restore on arrival. Expanding at the bottom also shrinks the
+  // scroll range and can generate a scroll event without visiting history.
+  let wasAtBottom = atBottom();
+  const scrollTarget = viewport === document.scrollingElement ? document : viewport;
+  scrollTarget.addEventListener("scroll", () => {
+    const bottom = atBottom();
+    if (bottom && !wasAtBottom && footer.hasAttribute("data-chat-expanded")) restore();
+    wasAtBottom = bottom;
+  }, options);
+
   let swipe: ReturnType<typeof start>;
   let x = 0, y = 0;
   area.addEventListener("touchstart", event => {
@@ -88,7 +105,7 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
     swipe = undefined;
   }, options);
 
-  // Momentum events from a scroll that reached the bottom are not a new gesture.
+  // Group wheel momentum into one gesture.
   let wheel: ReturnType<typeof start>;
   let last = -Infinity, distance = 0;
   area.addEventListener("wheel", event => {
@@ -104,32 +121,38 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
       wheel = undefined;
     }
   }, options);
-  return () => controller.abort();
+  return {
+    stop: () => controller.abort(),
+    syncPosition() {
+      wasAtBottom = atBottom();
+    },
+  };
 }
 
 function createControl(footer: HTMLElement) {
   const button = document.createElement("button");
   button.type = "button";
   button.dataset.chatExpand = "";
+  let listeners: ReturnType<typeof listenForGestures>;
   const update = (open: boolean) => {
     footer.toggleAttribute("data-chat-expanded", open);
+    listeners?.syncPosition();
     button.title = open ? "Restore composer" : "Expand chat";
     button.setAttribute("aria-label", button.title);
     button.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none"
       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
       aria-hidden="true"><path d="${open ? "M21 9h-6V3m0 6 6-6M3 15h6v6m0-6-6 6" : "M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7"}"/></svg>`;
   };
-  let stop: (() => void) | undefined;
   update(false);
   button.onclick = () => update(!footer.hasAttribute("data-chat-expanded"));
   const fallback = document.createElement("div");
   fallback.dataset.chatExpandRow = "";
   return {
     place() {
-      if (gestures) stop ??= listenForGestures(footer, update);
-      else if (stop) {
-        stop();
-        stop = undefined;
+      if (gestures) listeners ??= listenForGestures(footer, update);
+      else if (listeners) {
+        listeners.stop();
+        listeners = undefined;
       }
       if (!showButton && !gestures && footer.hasAttribute("data-chat-expanded")) update(false);
       // Keep the row anchor so the scroll arrows remain usable in gesture-only mode.
@@ -142,7 +165,7 @@ function createControl(footer: HTMLElement) {
       if (arrows) fallback.remove();
     },
     remove() {
-      stop?.();
+      listeners?.stop();
       footer.removeAttribute("data-chat-expanded");
       button.remove();
       fallback.remove();

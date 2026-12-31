@@ -11,7 +11,7 @@ export default function plugin(bb: BbPluginApi) {
     gestures: {
       type: "boolean",
       label: "Enable scroll gestures",
-      description: "Swipe down to expand while reading history. At the bottom, swipe up again to restore the composer. Also works with a mouse wheel or trackpad.",
+      description: "Swipe down to expand while reading history. The composer returns automatically when you reach the bottom. Also works with a mouse wheel or trackpad.",
       default: true,
     },
   });

@@ -10,8 +10,7 @@ Tab and Enter. Each pane starts in normal mode when its footer mounts.
 Drafts stay mounted. All footer content, including approvals, is hidden while
 expanded.
 
-Swipe down toward earlier messages to expand. Once at the bottom, swipe up
-again to restore. Wheel and trackpad scrolling follow the same rule.
+Swipe down toward earlier messages to expand. The composer returns automatically when you reach the bottom. Wheel and trackpad scrolling follow the same rule.
 
 In Plugins → Chat Expand, **Show expand button** and **Enable scroll gestures**
 are independent and default to on. Turning both off restores the composer.

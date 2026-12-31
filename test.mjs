@@ -73,7 +73,7 @@ for (const engine of [chromium, webkit]) {
       await page.setContent(`<div data-thread-window>
         <div data-page-scroll-viewport style="height:300px;overflow:auto">
           <main style="height:1000px"><div style="overflow:auto;height:40px"><p style="height:100px"></p></div></main>
-          <footer data-scroll-footer><textarea>draft</textarea></footer>
+          <footer data-scroll-footer><textarea style="height:120px">draft</textarea></footer>
         </div></div>`);
       await page.addScriptTag({content: script + "\nwindow.dispose = mount()"});
       await page.evaluate(() => {
@@ -101,28 +101,35 @@ for (const engine of [chromium, webkit]) {
       const button = page.locator("[data-chat-expand]");
       assert.ok(await button.isHidden());
       assert.ok(await draft.isVisible());
-      await page.evaluate(() => swipe(50));
+      const area = page.locator("[data-page-scroll-viewport]");
+      const settle = () => page.evaluate(() => new Promise(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await settle();
+      for (const input of ["swipe", "wheel"]) {
+        // Start slowly. Hiding the tall footer alone clamps us back to the end.
+        await area.evaluate(el => el.scrollTop -= 8);
+        await settle();
+        await page.evaluate(input => input === "swipe" ? swipe(50) : wheel(-50), input);
+        await settle();
+        assert.ok(await draft.isHidden());
+        await area.evaluate(el => el.scrollTop = 200);
+        await settle();
+        assert.ok(await draft.isHidden());
+        await page.evaluate(input => input === "swipe" ? swipe(-50) : wheel(50), input);
+        await area.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 10);
+        await settle();
+        assert.ok(await draft.isHidden());
+        // Momentum reaches the end without any further touch or wheel input.
+        await page.evaluate(() => bottom());
+        await settle();
+        assert.ok(await draft.isVisible());
+        assert.ok(await area.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight <= 2));
+      }
+      await page.evaluate(() => setOptions(true, true));
+      await button.evaluate(el => el.click());
+      await settle();
       assert.ok(await draft.isHidden());
-      await page.evaluate(() => {
-        document.querySelector("[data-page-scroll-viewport]").scrollTop = 200;
-        swipe(-50);
-        bottom();
-      });
-      assert.ok(await draft.isHidden());
-      await page.evaluate(() => swipe(-50));
-      assert.ok(await draft.isVisible());
-      await page.evaluate(() => { bottom(); wheel(-50); });
-      assert.ok(await draft.isHidden());
-      await page.evaluate(() => {
-        document.querySelector("[data-page-scroll-viewport]").scrollTop = 200;
-        wheel(50);
-        bottom();
-        wheel(50);
-      });
-      assert.ok(await draft.isHidden());
-      await page.waitForTimeout(220);
-      await page.evaluate(() => wheel(50));
-      assert.ok(await draft.isVisible());
+      await button.evaluate(el => el.click());
       await page.evaluate(() => { bottom(); swipe(50); setOptions(false, false); });
       assert.ok(await draft.isVisible());
       await page.evaluate(() => { setOptions(true, false); bottom(); swipe(50); wheel(-80); });
