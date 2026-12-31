@@ -1,0 +1,30 @@
+{
+  "name": "bb-plugin-chat-expand",
+  "version": "0.1.0",
+  "type": "module",
+  "keywords": [
+    "bb-plugin"
+  ],
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.357"
+  },
+  "bb": {
+    "name": "Chat Expand",
+    "description": "Expand the conversation by hiding the composer and its plugin cards.",
+    "branding": {
+      "icon": "Maximize2"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.357",
+    "typescript": "^5.7.0",
+    "playwright": "^1.55.0"
+  },
+  "scripts": {
+    "test": "node --test test.mjs",
+    "typecheck": "tsc"
+  }
+}
