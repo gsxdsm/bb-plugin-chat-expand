@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-chat-expand",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "keywords": [
     "bb-plugin",
@@ -35,8 +35,7 @@
   "bbMarketplace": {
     "category": "thread-content",
     "screenshots": [
-      "./screenshots/expanded.png",
-      "./screenshots/settings.png"
+      "./screenshots/expanded.png"
     ]
   }
 }

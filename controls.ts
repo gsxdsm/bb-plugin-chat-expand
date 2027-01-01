@@ -38,15 +38,54 @@ ${buttonSelector} ~ ${latest}.invisible { display: none !important }
 let showButton = true;
 let gestures = true;
 let restoreOnScrollUp = true;
-let moveWithChat = false;
+let moveWithChat = true;
+let dismissKeyboard = false;
 let refresh: (() => void) | undefined;
 
-export function setOptions(buttonEnabled: boolean, gesturesEnabled: boolean, restoreEarly = true, move = false) {
+export function setOptions(
+  buttonEnabled: boolean,
+  gesturesEnabled: boolean,
+  restoreEarly = true,
+  move = true,
+  dismiss = false,
+) {
   showButton = buttonEnabled;
   gestures = gesturesEnabled;
   restoreOnScrollUp = restoreEarly;
   moveWithChat = move;
+  dismissKeyboard = dismiss;
   refresh?.();
+}
+
+const editable = 'textarea, input, [contenteditable]:not([contenteditable="false"])';
+
+// Independent of the gesture setting. Drags inside the composer or another
+// field scroll its text, so they keep the keyboard open.
+function listenForKeyboardDismissal() {
+  const controller = new AbortController();
+  const options = { passive: true, signal: controller.signal };
+  let pane: Element | null = null;
+  let x = 0, y = 0;
+  document.addEventListener("touchstart", event => {
+    const { target, touches } = event;
+    pane = dismissKeyboard && touches.length === 1 && target instanceof Element &&
+      !target.closest(footerSelector) && !target.closest(editable)
+      ? target.closest("[data-thread-window]") : null;
+    if (!pane) return;
+    x = touches[0].clientX;
+    y = touches[0].clientY;
+  }, options);
+  document.addEventListener("touchmove", event => {
+    if (event.touches.length !== 1) pane = null;
+    if (!pane) return;
+    const dx = Math.abs(event.touches[0].clientX - x);
+    const dy = Math.abs(event.touches[0].clientY - y);
+    if (Math.max(dx, dy) < 10) return;
+    const active = document.activeElement;
+    if (dy > dx && active instanceof HTMLElement && active.matches(editable) && pane.contains(active)) active.blur();
+    pane = null;
+  }, options);
+  return () => controller.abort();
 }
 
 function listenForGestures(
@@ -170,14 +209,20 @@ function listenForGestures(
     }
     syncPosition();
   }
-  // Cards can arrive or grow while the footer is out of view.
+  // Cards can arrive or grow while the footer is out of view. New output moves
+  // the bottom without a scroll event, so start the next comparison from here.
   const resize = new ResizeObserver(() => {
+    if (!moveWithChat) return;
+    syncPosition();
     if (!slide) return;
     const away = slide >= slideLimit;
     const limit = measureLimit();
     setSlide(away ? limit : Math.min(slide, limit));
   });
   resize.observe(footer);
+  if (footer.parentElement) resize.observe(footer.parentElement);
+  // The keyboard opening or closing resizes the chat.
+  resize.observe(area);
   // Typing or tabbing into the composer brings it back. Taps on its buttons
   // must not move them mid-press.
   const reveal = (event: Event) => {
@@ -342,11 +387,13 @@ export function mount() {
       scan();
     });
   });
+  const stopDismissal = listenForKeyboardDismissal();
   refresh = scan;
   observer.observe(document.body, { childList: true, subtree: true });
   scan();
   return () => {
     refresh = undefined;
+    stopDismissal();
     observer.disconnect();
     cancelAnimationFrame(frame);
     for (const control of controls.values()) control.remove();

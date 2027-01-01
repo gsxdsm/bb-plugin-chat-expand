@@ -10,7 +10,8 @@ function SettingsBridge() {
       values?.showButton !== false,
       values?.gestures !== false,
       values?.restoreOnScrollUp !== false,
-      values?.scrollBehavior === "move",
+      values?.scrollBehavior !== "hide",
+      values?.dismissKeyboard === true,
     );
   }, [values, isLoading]);
   return null;

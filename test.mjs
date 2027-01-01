@@ -85,7 +85,9 @@ async function openScrollableChat(browser) {
       <footer data-scroll-footer style="position:sticky;bottom:0"><textarea style="height:120px">draft</textarea></footer>
       </section>
     </div></div>`);
-  await page.addScriptTag({content: script + "\nwindow.dispose = mount()"});
+  await page.addScriptTag({content: script + `\nwindow.dispose = mount();
+    const setHide = (button, gestures, early = true) => setOptions(button, gestures, early, false);
+    setHide(true, true);`});
   const area = page.locator("[data-page-scroll-viewport]");
   const settle = () => page.evaluate(() => new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -120,7 +122,7 @@ for (const engine of [chromium, webkit]) {
         const viewport = await area.boundingBox();
         assert.ok(await draft.isVisible());
 
-        if (!early) await page.evaluate(() => setOptions(true, true, false));
+        if (!early) await page.evaluate(() => setHide(true, true, false));
         for (const delta of [-4, 4]) {
           for (let step = 1; step <= 8; step++) {
             const offset = delta < 0 ? step * 4 : 32 - step * 4;
@@ -162,7 +164,7 @@ for (const engine of [chromium, webkit]) {
         };
         window.wheel = deltaY => area.dispatchEvent(new WheelEvent("wheel", {deltaY}));
         bottom();
-        setOptions(false, true);
+        setHide(false, true);
         swipe(80, "p");
         swipe(5);
         swipe(45, "main", 90);
@@ -195,7 +197,7 @@ for (const engine of [chromium, webkit]) {
         await page.evaluate(() => bottom());
         await settle();
       }
-      await page.evaluate(() => setOptions(false, true, false));
+      await page.evaluate(() => setHide(false, true, false));
       for (const input of ["swipe", "wheel"]) {
         // Start slowly, still within the height of the tall footer.
         await area.evaluate(el => el.scrollTop -= 8);
@@ -216,14 +218,14 @@ for (const engine of [chromium, webkit]) {
         assert.ok(await draft.isVisible());
         assert.ok(await area.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight <= 2));
       }
-      await page.evaluate(() => setOptions(true, true));
+      await page.evaluate(() => setHide(true, true));
       await button.evaluate(el => el.click());
       await settle();
       assert.ok(await draft.isHidden());
       await button.evaluate(el => el.click());
-      await page.evaluate(() => { bottom(); swipe(50); setOptions(false, false); });
+      await page.evaluate(() => { bottom(); swipe(50); setHide(false, false); });
       assert.ok(await draft.isVisible());
-      await page.evaluate(() => { setOptions(true, false); bottom(); swipe(50); wheel(-80); });
+      await page.evaluate(() => { setHide(true, false); bottom(); swipe(50); wheel(-80); });
       assert.ok(await button.isVisible());
       assert.ok(await draft.isVisible());
       await button.evaluate(el => el.click());
@@ -234,7 +236,7 @@ for (const engine of [chromium, webkit]) {
       assert.ok(await draft.isVisible(), "disabled gestures ignore scrolling");
       await page.evaluate(() => {
         document.querySelector("main").style.height = "100px";
-        setOptions(false, true);
+        setHide(false, true);
       });
       await settle();
       await page.evaluate(() => swipe(50));
@@ -242,7 +244,7 @@ for (const engine of [chromium, webkit]) {
       assert.ok(await draft.isHidden(), "short chat expands even when scrollTop is zero");
       await page.evaluate(() => swipe(-50));
       assert.ok(await draft.isVisible());
-      await page.evaluate(() => { setOptions(true, true); window.dispose(); bottom(); swipe(50); });
+      await page.evaluate(() => { setHide(true, true); window.dispose(); bottom(); swipe(50); });
       assert.ok(await draft.isVisible());
     } finally { await browser.close(); }
   });
@@ -270,7 +272,7 @@ for (const engine of [chromium, webkit]) {
             <div data-app-composer><aside style="height:60px">card</aside><textarea>draft</textarea></div>
           </div></div></footer></section>
         </div></div>`);
-        await page.addScriptTag({content: script + `\nwindow.dispose = mount(); setOptions(true, true, ${early}, true)`});
+        await page.addScriptTag({content: script + `\nwindow.dispose = mount(); setOptions(true, true, ${early})`});
         const area = page.locator("[data-page-scroll-viewport]");
         const draft = page.locator("textarea");
         const button = page.locator("[data-chat-expand]");
@@ -345,6 +347,14 @@ for (const engine of [chromium, webkit]) {
         await scroll(-60);
         assert.ok((await state()).shown <= 0);
 
+        // New output changes the distance to the bottom without a scroll event.
+        await page.evaluate(() => document.querySelector("main").style.height = "2100px");
+        await settle();
+        const streamed = (await state()).shown;
+        await scroll(20);
+        assert.equal((await state()).shown, streamed + (early ? 20 : 0), "first scroll after new output");
+        await scroll(-60);
+
         // iOS reports positions past the top while the page bounces.
         await scroll(-2000);
         const top = (await state()).shown;
@@ -369,7 +379,7 @@ for (const engine of [chromium, webkit]) {
         assert.equal((await state()).shown, 180, "focusing the composer");
         await scroll(-300);
         await scroll(2000);
-        assert.deepEqual(await state(), { shown: 180, gap: 0, range: 2180 }, "back at the bottom");
+        assert.deepEqual(await state(), { shown: 180, gap: 0, range: 2280 }, "back at the bottom");
 
         await scroll(-300);
         await page.evaluate(() => setOptions(true, true, true, false));
@@ -382,4 +392,36 @@ for (const engine of [chromium, webkit]) {
       } finally { await browser.close(); }
     });
   }
+}
+
+for (const engine of [chromium, webkit]) {
+  test(engine.name() + " swiping the chat dismisses the keyboard when enabled", async () => {
+    const browser = await engine.launch();
+    try {
+      const { page } = await openScrollableChat(browser);
+      const focusedAfter = (dy, { dx = 0, on = true, gestures = true, from = "main" } = {}) =>
+        page.evaluate(({ dy, dx, on, gestures, from }) => {
+          setOptions(true, gestures, true, true, on);
+          const draft = document.querySelector("textarea");
+          draft.focus({ preventScroll: true });
+          const target = document.querySelector(from);
+          for (const [type, moved] of [["touchstart", 0], ["touchmove", 1]]) {
+            const event = new Event(type, { bubbles: true });
+            Object.defineProperty(event, "touches", { value: [{ clientX: 100 + dx * moved, clientY: 100 + dy * moved }] });
+            target.dispatchEvent(event);
+          }
+          return document.activeElement === draft;
+        }, { dy, dx, on, gestures, from });
+      assert.equal(await focusedAfter(40, { on: false }), true, "off by default");
+      assert.equal(await focusedAfter(5), true, "a tap that wobbles");
+      assert.equal(await focusedAfter(20, { dx: 60 }), true, "a sideways swipe");
+      assert.equal(await focusedAfter(40, { from: "textarea" }), true, "scrolling the draft itself");
+      assert.equal(await focusedAfter(40), false, "toward history");
+      assert.equal(await focusedAfter(-40), false, "toward newer messages");
+      assert.equal(await focusedAfter(40, { gestures: false }), false, "with gestures off");
+      assert.equal(await page.locator("textarea").inputValue(), "draft");
+      await page.evaluate(() => window.dispose());
+      assert.equal(await focusedAfter(40), true, "after unloading");
+    } finally { await browser.close(); }
+  });
 }
