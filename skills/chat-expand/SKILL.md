@@ -18,4 +18,8 @@ Use `bb plugin config chat-expand set showButton false` or
 `bb plugin config chat-expand set gestures false` to disable either.
 Set the value to `true` to enable it.
 
+**When scrolling back** is `hide` (default) to hide the composer and cards
+immediately, or `move` to let them scroll away with the chat. Set it with
+`bb plugin config chat-expand set scrollBehavior move`.
+
 Turn off **Show composer on scroll up** to wait until you reach the bottom. This option defaults to on and only applies when gestures are enabled.

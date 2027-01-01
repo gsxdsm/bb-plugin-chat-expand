@@ -10,6 +10,7 @@ function SettingsBridge() {
       values?.showButton !== false,
       values?.gestures !== false,
       values?.restoreOnScrollUp !== false,
+      values?.scrollBehavior === "move",
     );
   }, [values, isLoading]);
   return null;

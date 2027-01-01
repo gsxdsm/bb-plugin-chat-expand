@@ -38,16 +38,23 @@ ${buttonSelector} ~ ${latest}.invisible { display: none !important }
 let showButton = true;
 let gestures = true;
 let restoreOnScrollUp = true;
+let moveWithChat = false;
 let refresh: (() => void) | undefined;
 
-export function setOptions(buttonEnabled: boolean, gesturesEnabled: boolean, restoreEarly = true) {
+export function setOptions(buttonEnabled: boolean, gesturesEnabled: boolean, restoreEarly = true, move = false) {
   showButton = buttonEnabled;
   gestures = gesturesEnabled;
   restoreOnScrollUp = restoreEarly;
+  moveWithChat = move;
   refresh?.();
 }
 
-function listenForGestures(footer: HTMLElement, update: (open: boolean) => void) {
+function listenForGestures(
+  footer: HTMLElement,
+  button: HTMLElement,
+  update: (open: boolean) => void,
+  label: (hidden: boolean) => void,
+) {
   const pane = footer.closest<HTMLElement>("[data-thread-window]");
   const area = footer.closest<HTMLElement>("[data-page-scroll-viewport]") ?? pane;
   if (!area || !pane) return;
@@ -63,6 +70,7 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
   const remaining = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
   const atBottom = () => remaining() <= 2;
   function expand() {
+    if (moveWithChat) return;
     // Keep the same scroll range during a drag. The margin scrolls with the
     // transcript while only the compact controls remain sticky.
     if (viewport.scrollHeight > viewport.clientHeight) {
@@ -116,8 +124,75 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
     originTop = viewport.scrollTop;
     originRemaining = remaining();
   }
+
+  // "Move with the chat" lowers the sticky edge instead of hiding anything. The
+  // footer keeps its size, so the scroll range and the draft never change.
+  let slide = 0;
+  let slideLimit = 0;
+  const slidAway = () => Math.min(slide, remaining()) > footer.offsetHeight / 2;
+  function setSlide(px: number) {
+    slide = px;
+    footer.style.bottom = px ? `${-px}px` : "";
+    if (!footer.hasAttribute("data-chat-expanded")) label(slidAway());
+  }
+  function measureLimit() {
+    // The arrows float above the footer. Rest them where the expanded view does.
+    let lower = 0;
+    for (const el of button.parentElement?.children ?? []) {
+      if (!(el instanceof HTMLElement) || !el.offsetParent) continue;
+      const center = el.offsetParent.getBoundingClientRect().top + el.offsetTop + el.offsetHeight / 2;
+      lower = Math.max(0, footer.getBoundingClientRect().top - center - 18);
+      break;
+    }
+    return slideLimit = footer.offsetHeight + lower;
+  }
+  function follow() {
+    const now = performance.now();
+    // iOS scrolls past both ends while it bounces. Stay within the real range.
+    const before = Math.max(0, originRemaining);
+    const moved = Math.max(0, viewport.scrollTop) - Math.max(0, originTop);
+    const closer = before - Math.max(0, remaining());
+    // Requiring both edges to move ignores loaded history and resized rows.
+    const back = Math.min(-moved, -closer);
+    const forward = Math.min(moved, closer);
+    if (atBottom()) {
+      setSlide(0);
+    } else if (back > 0 && (slide || now < inputUntil)) {
+      // Momentum keeps scrolling after the last touch event.
+      inputUntil = Math.max(inputUntil, now + 150);
+      // At the end of the chat the footer already scrolls natively.
+      const limit = measureLimit();
+      setSlide(before <= slide + 2 ? limit : Math.min(limit, slide + back));
+    } else if (forward > 0 && restoreOnScrollUp && slide < before) {
+      setSlide(Math.max(0, slide - forward));
+    } else if (slide) {
+      setSlide(slide);
+    }
+    syncPosition();
+  }
+  // Cards can arrive or grow while the footer is out of view.
+  const resize = new ResizeObserver(() => {
+    if (!slide) return;
+    const away = slide >= slideLimit;
+    const limit = measureLimit();
+    setSlide(away ? limit : Math.min(slide, limit));
+  });
+  resize.observe(footer);
+  // Typing or tabbing into the composer brings it back. Taps on its buttons
+  // must not move them mid-press.
+  const reveal = (event: Event) => {
+    if (slide && event.target instanceof Element && !button.parentElement?.contains(event.target) &&
+        event.target.matches(":focus-visible")) setSlide(0);
+  };
+  footer.addEventListener("focusin", reveal, options);
+  footer.addEventListener("input", reveal, options);
+
   const scrollTarget = viewport === document.scrollingElement ? document : viewport;
   scrollTarget.addEventListener("scroll", () => {
+    if (moveWithChat && !footer.hasAttribute("data-chat-expanded")) {
+      follow();
+      return;
+    }
     const bottom = atBottom();
     if (!footer.hasAttribute("data-chat-expanded")) {
       if (performance.now() >= inputUntil || bottom || viewport.scrollTop >= originTop || remaining() <= originRemaining) {
@@ -176,8 +251,14 @@ function listenForGestures(footer: HTMLElement, update: (open: boolean) => void)
     }
   }, options);
   return {
-    stop: () => controller.abort(),
+    stop() {
+      controller.abort();
+      resize.disconnect();
+      setSlide(0);
+    },
     syncPosition,
+    slidAway,
+    resetSlide: () => { if (slide) setSlide(0); },
   };
 }
 
@@ -186,27 +267,36 @@ function createControl(footer: HTMLElement) {
   button.type = "button";
   button.dataset.chatExpand = "";
   let listeners: ReturnType<typeof listenForGestures>;
-  const update = (open: boolean) => {
-    if (!open) footer.style.removeProperty("--chat-expand-height");
-    footer.toggleAttribute("data-chat-expanded", open);
-    listeners?.syncPosition();
+  let labelled: boolean | undefined;
+  const label = (open: boolean) => {
+    if (labelled === open) return;
+    labelled = open;
     button.title = open ? "Restore composer" : "Expand chat";
     button.setAttribute("aria-label", button.title);
     button.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none"
       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
       aria-hidden="true"><path d="${open ? "M21 9h-6V3m0 6 6-6M3 15h6v6m0-6-6 6" : "M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7"}"/></svg>`;
   };
+  const update = (open: boolean) => {
+    if (!open) footer.style.removeProperty("--chat-expand-height");
+    footer.toggleAttribute("data-chat-expanded", open);
+    listeners?.resetSlide();
+    listeners?.syncPosition();
+    label(open);
+  };
   update(false);
-  button.onclick = () => update(!footer.hasAttribute("data-chat-expanded"));
+  button.onclick = () =>
+    update(!footer.hasAttribute("data-chat-expanded") && !listeners?.slidAway());
   const fallback = document.createElement("div");
   fallback.dataset.chatExpandRow = "";
   return {
     place() {
-      if (gestures) listeners ??= listenForGestures(footer, update);
+      if (gestures) listeners ??= listenForGestures(footer, button, update, label);
       else if (listeners) {
         listeners.stop();
         listeners = undefined;
       }
+      if (!moveWithChat) listeners?.resetSlide();
       if (!showButton && !gestures && footer.hasAttribute("data-chat-expanded")) update(false);
       // Keep the row anchor so the scroll arrows remain usable in gesture-only mode.
       button.style.display = showButton ? "" : "none";

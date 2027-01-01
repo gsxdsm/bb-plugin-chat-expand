@@ -14,6 +14,14 @@ export default function plugin(bb: BbPluginApi) {
       description: "Swipe down to expand while reading history. Also works with a mouse wheel or trackpad.",
       default: true,
     },
+    scrollBehavior: {
+      type: "select",
+      label: "When scrolling back",
+      description: "With gestures enabled, hide the composer and plugin cards immediately, or let them scroll away with the chat.",
+      options: ["hide", "move"],
+      experimental_optionLabels: { hide: "Hide immediately", move: "Move with the chat" },
+      default: "hide",
+    },
     restoreOnScrollUp: {
       type: "boolean",
       label: "Show composer on scroll up",
